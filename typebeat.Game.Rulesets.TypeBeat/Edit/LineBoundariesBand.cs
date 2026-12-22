@@ -214,19 +214,16 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
 
         protected override bool OnClick(ClickEvent e)
         {
-            // Click a line's extent: select it and bring the playhead to its start (same as the
-            // old per-line overview bars in the waveform). Empty space just seeks to that time,
-            // consistent with the word strip, and it also keeps the band the click-owner so a
-            // double-click on empty space reaches OnDoubleClick below.
+            // Click a line BLOCK (its sung span): select it and bring the playhead to its start.
+            // The void between blocks is not the line, so a click there only seeks — which is also
+            // what keeps the band the click-owner for OnDoubleClick below.
             double time = TimeAt(ToLocalSpace(e.ScreenSpaceMousePosition).X);
             var hit = EditorLineSnapshot.For(editorBeatmap).Lines
-                                  .FirstOrDefault(o => o.Line.StartTime <= time && time <= o.Line.EndTime);
+                                  .FirstOrDefault(o => o.Line.StartTime <= time
+                                                       && time <= Math.Max(o.Line.StartTime, o.Line.SingEndTime));
             if (hit != null)
             {
-                // Ctrl/Shift build a SECTION here exactly as the line list does, and without
-                // seeking: yanking the playhead mid-selection would fight the user. The state is
-                // the shared one, so a section picked here is the same one Copy, Delete, Normalize
-                // and a tap pass consume.
+                // Ctrl/Shift build a SECTION here exactly as the line list does, without seeking.
                 if (e.ControlPressed || e.SuperPressed)
                 {
                     state.ToggleLine(hit);
@@ -267,11 +264,17 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
             return true;
         }
 
-        /// <summary>Subtle full-height shading spanning one line's extent (alternating tint, active line lifted).</summary>
+        /// <summary>
+        /// One line BLOCK: the sung span [StartTime, SingEndTime], filled and outlined in the
+        /// boundary accent. The space from its right edge to the next line's start mark is the
+        /// VOID and is deliberately left unfilled, so the map reads as blocks with gaps between
+        /// them rather than as one continuous strip of windows (UI_MODEL).
+        /// </summary>
         private partial class LineShade : CompositeDrawable
         {
             private readonly TypeBeatHitObject hitObject;
             private readonly int lineIndex;
+            private readonly Container block;
             private readonly Box body;
 
             [Resolved]
@@ -281,34 +284,42 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
             {
                 this.hitObject = hitObject;
                 this.lineIndex = lineIndex;
-
                 RelativeSizeAxes = Axes.Y;
-                InternalChild = body = new Box { RelativeSizeAxes = Axes.Both };
+                InternalChild = block = new Container
+                {
+                    RelativeSizeAxes = Axes.Both,
+                    Masking = true,
+                    CornerRadius = 3,
+                    BorderThickness = 1,
+                    BorderColour = TypeBeatStyle.SungAccent,
+                    Child = body = new Box { RelativeSizeAxes = Axes.Both },
+                };
             }
 
             public void UpdateLayout(LineBoundariesBand parent)
             {
-                // During a tap-timing pass the band keeps its time axis (it is the mapper's place in
-                // the song) but every line outside the pass is hidden outright rather than dimmed.
-                if (state.HiddenByTapScope(hitObject) || hitObject.Line.EndTime < parent.windowStart
-                    || hitObject.Line.StartTime > parent.windowStart + parent.windowLength)
+                var line = hitObject.Line;
+                double end = Math.Max(line.StartTime, line.SingEndTime);
+
+                // During a tap-timing pass the band keeps its time axis but hides every line
+                // outside the pass outright rather than dimming it.
+                if (state.HiddenByTapScope(hitObject) || end < parent.windowStart
+                    || line.StartTime > parent.windowStart + parent.windowLength)
                 {
                     Alpha = 0;
                     return;
                 }
 
                 Alpha = 1;
-                X = parent.PositionOf(hitObject.Line.StartTime);
-                Width = Math.Max(0, parent.PositionOf(hitObject.Line.EndTime) - X);
+                X = parent.PositionOf(line.StartTime);
+                // A block too narrow to see at this zoom still shows a sliver of itself.
+                Width = Math.Max(1, parent.PositionOf(end) - X);
 
                 bool active = state.ActiveLine.Value == hitObject;
-
-                // A multi-line SECTION reads on the band too, so the mapper can see the run they
-                // ctrl/shift-picked in the line list against the audio before acting on it.
                 bool sectioned = state.MultiSelectedLines.Contains(hitObject);
-
                 body.Colour = TypeBeatStyle.PanelBackground.Lighten(active ? 0.6f : sectioned ? 0.35f : lineIndex % 2 == 0 ? 0.15f : 0f);
                 body.Alpha = active || sectioned ? 0.9f : 0.7f;
+                block.BorderColour = TypeBeatStyle.SungAccent.Opacity(active || sectioned ? 1f : 0.55f);
             }
         }
 
