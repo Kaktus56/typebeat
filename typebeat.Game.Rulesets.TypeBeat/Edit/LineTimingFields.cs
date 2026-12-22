@@ -6,22 +6,25 @@ using System.Linq;
 using osu.Framework.Allocation;
 using osu.Framework.Graphics;
 using osu.Framework.Graphics.Containers;
+using osuTK;
+using typebeat.Game.Graphics.Sprites;
 using typebeat.Game.Graphics.UserInterfaceV2;
 using typebeat.Game.Overlays;
 using typebeat.Game.Rulesets.TypeBeat.Objects;
+using typebeat.Game.Rulesets.TypeBeat.UI;
 using typebeat.Game.Screens.Edit;
 
 namespace typebeat.Game.Rulesets.TypeBeat.Edit
 {
     /// <summary>
-    /// Manual numeric start/end of the ACTIVE line (SPEC 4.2), the lever the marker-only editor lacks.
-    /// start routes to SetLineStart (moves the shared boundary with the previous line);
-    /// end routes to SetSingEnd (the persisted end_ms / vocal end, so the pause to the next line survives).
-    /// All clamping stays in the ops; this only parses, guards and refreshes.
+    /// Manual numeric start/end of the ACTIVE line (SPEC 4.2).
+    /// start routes to SetLineStart (the shared boundary with the previous line);
+    /// end routes to SetSingEnd (the persisted end_ms / vocal end).
+    /// The readout below names the DERIVED window and the void after the sung end, so the
+    /// gap the old timeline draws as "the line" is legible as what it is: space between blocks.
     /// </summary>
     internal partial class LineTimingFields : CompositeDrawable
     {
-        // FormTextBox resolves a colour provider; compose may not cache one, so we supply it for our children.
         [Cached]
         private readonly OverlayColourProvider colourProvider = new OverlayColourProvider(OverlayColourScheme.Blue);
 
@@ -33,10 +36,12 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
 
         private FormTextBox startBox = null!;
         private FormTextBox endBox = null!;
+        private OsuSpriteText windowReadout = null!;
 
         private TypeBeatHitObject? boundLine;
         private double boundStart;
         private double boundEnd;
+        private double boundWindow;
         private bool committing;
 
         public LineTimingFields()
@@ -48,38 +53,55 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
         [BackgroundDependencyLoader]
         private void load()
         {
-            InternalChild = new GridContainer
+            InternalChild = new FillFlowContainer
             {
                 RelativeSizeAxes = Axes.X,
                 AutoSizeAxes = Axes.Y,
-                ColumnDimensions = new[] { new Dimension(), new Dimension() },
-                RowDimensions = new[] { new Dimension(GridSizeMode.AutoSize) },
-                Content = new[]
+                Direction = FillDirection.Vertical,
+                Spacing = new Vector2(0, 4),
+                Children = new Drawable[]
                 {
-                    new Drawable[]
+                    new GridContainer
                     {
-                        new Container
+                        RelativeSizeAxes = Axes.X,
+                        AutoSizeAxes = Axes.Y,
+                        ColumnDimensions = new[] { new Dimension(), new Dimension() },
+                        RowDimensions = new[] { new Dimension(GridSizeMode.AutoSize) },
+                        Content = new[]
                         {
-                            RelativeSizeAxes = Axes.X,
-                            AutoSizeAxes = Axes.Y,
-                            Padding = new MarginPadding { Right = 4 },
-                            Child = startBox = new FormTextBox
+                            new Drawable[]
                             {
-                                Caption = "start (ms)",
-                                HintText = "Line start as [mm:ss.mmm] or plain ms. Moves the shared boundary with the previous line.",
+                                new Container
+                                {
+                                    RelativeSizeAxes = Axes.X,
+                                    AutoSizeAxes = Axes.Y,
+                                    Padding = new MarginPadding { Right = 4 },
+                                    Child = startBox = new FormTextBox
+                                    {
+                                        Caption = "start",
+                                        HintText = "Line start as [mm:ss.mmm] or plain ms. Moves the shared boundary with the previous line.",
+                                        SelectAllOnFocus = true,
+                                    },
+                                },
+                                new Container
+                                {
+                                    RelativeSizeAxes = Axes.X,
+                                    AutoSizeAxes = Axes.Y,
+                                    Padding = new MarginPadding { Left = 4 },
+                                    Child = endBox = new FormTextBox
+                                    {
+                                        Caption = "end (sung)",
+                                        HintText = "Sung end (end_ms) as [mm:ss.mmm] or plain ms. The void up to the next line is preserved.",
+                                        SelectAllOnFocus = true,
+                                    },
+                                },
                             },
                         },
-                        new Container
-                        {
-                            RelativeSizeAxes = Axes.X,
-                            AutoSizeAxes = Axes.Y,
-                            Padding = new MarginPadding { Left = 4 },
-                            Child = endBox = new FormTextBox
-                            {
-                                Caption = "end (ms)",
-                                HintText = "Sung end (end_ms) as [mm:ss.mmm] or plain ms. The pause up to the next line is preserved.",
-                            },
-                        },
+                    },
+                    windowReadout = new OsuSpriteText
+                    {
+                        Font = TypeBeatStyle.Mono(12),
+                        Colour = TypeBeatStyle.UntypedChar,
                     },
                 },
             };
@@ -111,7 +133,6 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
                 TypeBeatEditorOperations.SetSingEnd(editorBeatmap, line!, ms);
             committing = false;
 
-            // Show the clamped truth, not what was typed.
             refresh();
         }
 
@@ -130,11 +151,12 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
                 boundLine = null;
                 setText(startBox, string.Empty);
                 setText(endBox, string.Empty);
+                windowReadout.Text = string.Empty;
                 return;
             }
 
             var l = line!.Line;
-            if (!ReferenceEquals(boundLine, line) || l.StartTime != boundStart || l.SingEndTime != boundEnd)
+            if (!ReferenceEquals(boundLine, line) || l.StartTime != boundStart || l.SingEndTime != boundEnd || l.EndTime != boundWindow)
                 refresh();
         }
 
@@ -147,8 +169,10 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
             boundLine = line;
             boundStart = line.Line.StartTime;
             boundEnd = line.Line.SingEndTime;
+            boundWindow = line.Line.EndTime;
             setText(startBox, LineTimingText.FormatTimecode(boundStart));
             setText(endBox, LineTimingText.FormatTimecode(boundEnd));
+            windowReadout.Text = LineTimingText.DescribeWindow(boundEnd, boundWindow);
         }
 
         private void setText(FormTextBox box, string text)

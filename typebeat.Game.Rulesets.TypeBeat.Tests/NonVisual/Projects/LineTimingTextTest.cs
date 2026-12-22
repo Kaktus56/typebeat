@@ -75,5 +75,11 @@ namespace typebeat.Game.Rulesets.TypeBeat.Tests.NonVisual.Projects
         [TestCase("1:2:3")]
         public void BadTimecodeRefuses(string text)
             => Assert.That(LineTimingText.TryParse(text, out _), Is.False);
+
+        [TestCase(52700, 55400, "window end 00:55.400 · void 00:02.700")]
+        [TestCase(45000, 45000, "window end 00:45.000 · void 00:00.000")]
+        [TestCase(60000, 55400, "window end 00:55.400 · void 00:00.000")]
+        public void DescribeWindowShowsTheVoid(double singEnd, double windowEnd, string expected)
+            => Assert.That(LineTimingText.DescribeWindow(singEnd, windowEnd), Is.EqualTo(expected));
     }
 }

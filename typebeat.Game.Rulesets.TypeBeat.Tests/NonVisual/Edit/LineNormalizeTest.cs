@@ -97,6 +97,66 @@ namespace typebeat.Game.Rulesets.TypeBeat.Tests.NonVisual.Edit
             Assert.That(TypeBeatEditorOperations.NormalizeLine(map, lineAt(stranger, 0)), Is.False);
         }
 
+        [Test]
+        public void NormalizeLinesFitsAWholeSelectionAsOneUndo()
+        {
+            var map = createTrailingVocalBeatmap();
+            TypeBeatEditorOperations.RemoveWord(map, lineAt(map, 0), 0); // line 0 keeps a lead-in
+
+            int changes = 0;
+            map.TransactionEnded += () => changes++;
+
+            Assert.That(TypeBeatEditorOperations.NormalizeLines(map, new[] { lineAt(map, 0), lineAt(map, 1) }), Is.EqualTo(2));
+            Assert.That(changes, Is.EqualTo(1), "one undo step for the batch");
+            Assert.That(lineAt(map, 0).Line.StartTime, Is.EqualTo(1900));
+            Assert.That(lineAt(map, 1).Line.SingEndTime, Is.EqualTo(5500));
+            Assert.That(lineAt(map, 2).Line.StartTime, Is.EqualTo(6000), "no neighbour is shifted");
+            assertReloadStable(map);
+        }
+
+        [Test]
+        public void NormalizeLinesCountsOnlyWhatChanged()
+        {
+            var map = createTrailingVocalBeatmap(); // line 0 already fits, line 1 carries the overhang
+            Assert.That(TypeBeatEditorOperations.NormalizeLines(map, new[] { lineAt(map, 0), lineAt(map, 1) }), Is.EqualTo(1));
+        }
+
+        [Test]
+        public void NormalizeLinesOnAFittedSelectionCostsNoUndo()
+        {
+            var map = createBeatmap();
+            string before = encode(map);
+
+            int changes = 0;
+            map.TransactionEnded += () => changes++;
+
+            Assert.That(TypeBeatEditorOperations.NormalizeLines(map, TypeBeatEditorOperations.OrderedLines(map)), Is.EqualTo(0));
+            Assert.That(changes, Is.EqualTo(0), "nothing to do must not cost an undo press");
+            Assert.That(encode(map), Is.EqualTo(before));
+        }
+
+        [Test]
+        public void NormalizeLinesOnAnEmptySelectionIsANoOp()
+        {
+            var map = createBeatmap();
+            string before = encode(map);
+            Assert.That(TypeBeatEditorOperations.NormalizeLines(map, System.Array.Empty<TypeBeatHitObject>()), Is.EqualTo(0));
+            Assert.That(encode(map), Is.EqualTo(before));
+        }
+
+        [Test]
+        public void NormalizeLinesIsIdempotent()
+        {
+            var map = createTrailingVocalBeatmap();
+            TypeBeatEditorOperations.RemoveWord(map, lineAt(map, 0), 0);
+
+            Assert.That(TypeBeatEditorOperations.NormalizeLines(map, TypeBeatEditorOperations.OrderedLines(map)), Is.EqualTo(2));
+            string first = encode(map);
+
+            Assert.That(TypeBeatEditorOperations.NormalizeLines(map, TypeBeatEditorOperations.OrderedLines(map)), Is.EqualTo(0));
+            Assert.That(encode(map), Is.EqualTo(first));
+        }
+
         private static TypeBeatHitObject lineAt(EditorBeatmap map, int index)
             => TypeBeatEditorOperations.OrderedLines(map)[index];
 

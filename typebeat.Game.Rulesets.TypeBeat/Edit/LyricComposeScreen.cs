@@ -1071,6 +1071,10 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
                     TypeBeatEditorOperations.MergeWithNext(EditorBeatmap, line);
                     return true;
 
+                case Key.N when line != null:
+                    normalizeSelection(line);
+                    return true;
+
                 case Key.D when line != null && state.BackingTrackSelected && state.SelectedBackingInOrder(line.Line.BackingVocals.Count).Length > 0:
                     detailPanel.SubdivideSelectedBackingWords(line);
                     return true;
@@ -1100,6 +1104,27 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
             }
 
             return base.OnKeyDown(e);
+        }
+
+        /// <summary>
+        /// The N key: fit the active line to its words, or the whole multi-selected section as one
+        /// undo. Guarded by the same early-outs as every editing hotkey here: never mid tap-pass,
+        /// never on a map under review.
+        /// </summary>
+        private void normalizeSelection(TypeBeatHitObject line)
+        {
+            if (state.MultiSelectedLines.Count >= 2)
+            {
+                var lines = state.SelectedLinesInOrder(TypeBeatEditorOperations.OrderedLines(EditorBeatmap));
+
+                if (TypeBeatEditorOperations.NormalizeLines(EditorBeatmap, lines) == 0)
+                    state.Refuse();
+
+                return;
+            }
+
+            if (!TypeBeatEditorOperations.NormalizeLine(EditorBeatmap, line))
+                state.Refuse();
         }
 
         /// <summary>The R key: plays <paramref name="line"/> from a short pre-roll and pauses just after it ends.</summary>

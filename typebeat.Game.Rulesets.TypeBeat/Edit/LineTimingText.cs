@@ -58,6 +58,14 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
             if (millis == 1000) { millis = 0; seconds++; if (seconds == 60) { seconds = 0; minutes++; } }
             return $"{minutes:00}:{seconds:00}.{millis:000}";
         }
+
+        /// <summary>
+        /// The line's derived typeable window end and the VOID after its sung end. The void is the
+        /// gap the format already stores (next line's start minus this line's sung end) — it is not
+        /// empty space inside the block, which is why normalize refuses to eat it.
+        /// </summary>
+        public static string DescribeWindow(double singEnd, double windowEnd)
+            => $"window end {FormatTimecode(windowEnd)} · void {FormatTimecode(Math.Max(0, windowEnd - singEnd))}";
         private static bool tryParseTimecode(string text, out double milliseconds)
         {
             milliseconds = 0;

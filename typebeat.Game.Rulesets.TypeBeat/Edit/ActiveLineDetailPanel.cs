@@ -166,7 +166,7 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
                                 actionButton("merge next (M)", MergeNext, line_button_width),
                                 actionButton("Quantize (Q)", QuantizeSelectedWords, line_button_width, "Snap selected words to the current timing grid"),
                                 actionButton("delete line", deleteLine, line_button_width),
-                                actionButton("normalize", NormalizeActiveLine, line_button_width, "Fit the line to its words: start = first word, end = last word"),
+                                actionButton("normalize (N)", NormalizeActiveLine, line_button_width, "Fit the line to its words: start = first word, end = last word. With several lines selected, fits all of them"),
                             }))),
                         },
                         new Drawable[]
@@ -846,9 +846,22 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
             state.SelectedLine.Value = null;
         }
 
-        /// <summary>"normalize": fit the active line to its words; a line that already fits flashes.</summary>
+        /// <summary>
+        /// "normalize (N)": fit the active line to its words, or every multi-selected line when a
+        /// section is selected — the same precedence Copy and Delete use. Nothing to fit flashes.
+        /// </summary>
         private void NormalizeActiveLine()
         {
+            if (state.MultiSelectedLines.Count >= 2)
+            {
+                var lines = state.SelectedLinesInOrder(TypeBeatEditorOperations.OrderedLines(editorBeatmap));
+
+                if (TypeBeatEditorOperations.NormalizeLines(editorBeatmap, lines) == 0)
+                    state.Refuse();
+
+                return;
+            }
+
             if (state.ActiveLine.Value is not TypeBeatHitObject line)
                 return;
 
