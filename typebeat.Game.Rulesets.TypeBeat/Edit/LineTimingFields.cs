@@ -172,7 +172,8 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
             boundWindow = line.Line.EndTime;
             setText(startBox, LineTimingText.FormatTimecode(boundStart));
             setText(endBox, LineTimingText.FormatTimecode(boundEnd));
-            windowReadout.Text = LineTimingText.DescribeWindow(boundEnd, boundWindow);
+            windowReadout.Text = LineTimingText.DescribeWindow(boundEnd, boundWindow)
+                     + (boundWindow > boundEnd ? "   (G closes the void)" : string.Empty);
         }
 
         private void setText(FormTextBox box, string text)

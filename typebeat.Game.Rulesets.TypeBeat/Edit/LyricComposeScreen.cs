@@ -316,6 +316,11 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
             if (e.Action == PlatformAction.Delete && !e.Repeat)
                 return deleteSelection();
 
+            // Ctrl+X. A platform action for the same reason Delete is: a focused line-text box keeps
+            // its own clipboard cut, and this is never reached while one has focus.
+            if (e.Action == PlatformAction.Cut && !e.Repeat)
+                return cutSelection();
+
             return false;
         }
 
@@ -1151,28 +1156,29 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
             editorClock.Start();
         }
 
-        /// <summary>
-        /// Deletes the current selection, the same mutations the panel's own buttons make: selected
-        /// WORDS go through <see cref="TypeBeatEditorOperations.RemoveWords"/> ("remove word"),
-        /// selected LINES through <see cref="TypeBeatEditorOperations.DeleteLines"/> ("delete line"),
-        /// either way as one undo step.
-        ///
-        /// <para>Precedence is <see cref="Copy"/>'s: two or more lines multi-selected means the user
-        /// is operating on lines; below that a word selection wins (one exists implicitly whenever a
-        /// word is focused); below that the explicitly selected line. Nothing EXPLICITLY selected
-        /// deletes NOTHING: with no selection the active line is merely the one the playhead is
-        /// passing through, and a stray Delete must not eat it.</para>
-        ///
-        /// <para>Returns whether anything was deleted, so an unhandled press stays available to the
-        /// rest of the editor.</para>
-        /// </summary>
         private bool deleteSelection() => selectedDeletion() is Func<bool> delete && delete();
+
+        /// <summary>
+        /// Ctrl+X: copy what is selected, then LIFT it. For LINES that is the DaVinci pair of the
+        /// Delete key — the lines go, the space they held stays as a void — while Delete closes it.
+        /// A word selection keeps the removal it already had, which leaves a gap by construction.
+        /// </summary>
+        private bool cutSelection()
+        {
+            if (selectedDeletion(ripple: false) is not Func<bool> lift)
+                return false;
+
+            Copy();
+            return lift();
+        }
 
         /// <summary>
         /// The deletion <see cref="deleteSelection"/> would make right now, or null when it would delete nothing. Kept
         /// apart from running it so the right-click menu's Delete is greyed exactly when the key would do nothing.
+        /// <paramref name="ripple"/> picks the LINE-level face: true closes the freed slots (Delete),
+        /// false leaves them as voids (Ctrl+X). Word and backing removals are the same either way.
         /// </summary>
-        private Func<bool>? selectedDeletion()
+        private Func<bool>? selectedDeletion(bool ripple = true)
         {
             // Record-then-commit: no hotkey may mutate the beatmap mid-pass (the overlay swallows
             // this action for the duration too; this is the belt-and-braces guard).
@@ -1202,7 +1208,6 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
                     return () =>
                     {
                         TypeBeatEditorOperations.RemoveWords(EditorBeatmap, active, targets);
-
                         // Keep the focus where the deletion happened, as the button does.
                         state.SelectUnit(Math.Min(targets[0], active.Line.Units.Count - 1));
                         return true;
@@ -1220,7 +1225,11 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
 
             return () =>
             {
-                deleteLines(lines);
+                if (ripple)
+                    rippleDeleteLines(lines);
+                else
+                    deleteLines(lines);
+
                 return true;
             };
         }
@@ -1232,7 +1241,14 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
         private void deleteLines(IReadOnlyList<TypeBeatHitObject> lines)
         {
             TypeBeatEditorOperations.DeleteLines(EditorBeatmap, lines);
+            state.SelectedLine.Value = null;
+            state.ClearMultiLineSelection();
+        }
 
+        /// <summary>The Delete key's face of the same gesture: the freed slots close behind the lines.</summary>
+        private void rippleDeleteLines(IReadOnlyList<TypeBeatHitObject> lines)
+        {
+            TypeBeatEditorOperations.RippleDeleteLines(EditorBeatmap, lines);
             state.SelectedLine.Value = null;
             state.ClearMultiLineSelection();
         }

@@ -165,7 +165,7 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
                                 actionButton("split line (S)", SplitAtSelectedWord, line_button_width, "Splits the line in two at the selected word"),
                                 actionButton("merge next (M)", MergeNext, line_button_width),
                                 actionButton("Quantize (Q)", QuantizeSelectedWords, line_button_width, "Snap selected words to the current timing grid"),
-                                actionButton("delete line", deleteLine, line_button_width),
+                                actionButton("delete line", deleteLine, line_button_width, "Removes the line and closes its slot (Delete). Ctrl+X lifts it instead, leaving the gap"),
                                 actionButton("normalize (N)", NormalizeActiveLine, line_button_width, "Fit the line to its words: start = first word, end = last word. With several lines selected, fits all of them"),
                             }))),
                         },
@@ -842,7 +842,8 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
             if (state.ActiveLine.Value is not TypeBeatHitObject line)
                 return;
 
-            TypeBeatEditorOperations.DeleteLine(editorBeatmap, line);
+            // Same face as the Delete key: the slot closes. Ctrl+X lifts it instead, leaving the void.
+            TypeBeatEditorOperations.RippleDeleteLines(editorBeatmap, new[] { line });
             state.SelectedLine.Value = null;
         }
 
