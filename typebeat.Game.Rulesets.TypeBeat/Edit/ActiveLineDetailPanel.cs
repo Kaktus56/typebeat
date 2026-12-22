@@ -139,6 +139,10 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
                         // word buttons sit right under the word blocks they act on).
                         new Dimension(GridSizeMode.Absolute, 30),
                         new Dimension(GridSizeMode.Absolute, 52),
+
+                        // Manual numeric start/end of the active line (our module).
+                        new Dimension(GridSizeMode.AutoSize),
+
                         // The two-row word editor for the original text (backlog 330): no room at all
                         // on a line without one.
                         new Dimension(GridSizeMode.AutoSize),
@@ -162,6 +166,7 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
                                 actionButton("merge next (M)", MergeNext, line_button_width),
                                 actionButton("Quantize (Q)", QuantizeSelectedWords, line_button_width, "Snap selected words to the current timing grid"),
                                 actionButton("delete line", deleteLine, line_button_width),
+                                actionButton("normalize", NormalizeActiveLine, line_button_width, "Fit the line to its words: start = first word, end = last word"),
                             }))),
                         },
                         new Drawable[]
@@ -192,6 +197,10 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
                                     },
                                 },
                             }),
+                        },
+                        new Drawable[]
+                        {
+                            shield(inset(new LineTimingFields(), autoSizeY: true), autoSizeY: true),
                         },
                         new Drawable[]
                         {
@@ -835,6 +844,16 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
 
             TypeBeatEditorOperations.DeleteLine(editorBeatmap, line);
             state.SelectedLine.Value = null;
+        }
+
+        /// <summary>"normalize": fit the active line to its words; a line that already fits flashes.</summary>
+        private void NormalizeActiveLine()
+        {
+            if (state.ActiveLine.Value is not TypeBeatHitObject line)
+                return;
+
+            if (!TypeBeatEditorOperations.NormalizeLine(editorBeatmap, line))
+                state.Refuse();
         }
     }
 }
