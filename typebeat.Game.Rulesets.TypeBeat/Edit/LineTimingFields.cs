@@ -34,6 +34,10 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
         [Resolved]
         private EditorBeatmap editorBeatmap { get; set; } = null!;
 
+        [Resolved]
+        private EditorClock editorClock { get; set; } = null!;
+        private bool caretInVoid;
+
         private FormTextBox startBox = null!;
         private FormTextBox endBox = null!;
         private OsuSpriteText windowReadout = null!;
@@ -155,8 +159,19 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
                 return;
             }
 
+            /*
             var l = line!.Line;
             if (!ReferenceEquals(boundLine, line) || l.StartTime != boundStart || l.SingEndTime != boundEnd || l.EndTime != boundWindow)
+                refresh();
+            */
+
+            var l = line!.Line;
+            // A pure comparison: asking LineVoidAt here would sort the whole sheet every frame,
+            // and the idle editor must allocate nothing (EditorIdleAllocationTest).
+            bool inVoid = editorClock.CurrentTime > l.SingEndTime && editorClock.CurrentTime < l.EndTime;
+
+            if (!ReferenceEquals(boundLine, line) || l.StartTime != boundStart || l.SingEndTime != boundEnd
+                || l.EndTime != boundWindow || inVoid != caretInVoid)
                 refresh();
         }
 
@@ -172,8 +187,10 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
             boundWindow = line.Line.EndTime;
             setText(startBox, LineTimingText.FormatTimecode(boundStart));
             setText(endBox, LineTimingText.FormatTimecode(boundEnd));
+
+            caretInVoid = editorClock.CurrentTime > boundEnd && editorClock.CurrentTime < boundWindow;
             windowReadout.Text = LineTimingText.DescribeWindow(boundEnd, boundWindow)
-                     + (boundWindow > boundEnd ? "   (G closes the void)" : string.Empty);
+                                 + (caretInVoid ? "   (G closes the void)" : string.Empty);
         }
 
         private void setText(FormTextBox box, string text)

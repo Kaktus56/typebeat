@@ -1207,7 +1207,13 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
 
                     return () =>
                     {
-                        TypeBeatEditorOperations.RemoveWords(EditorBeatmap, active, targets);
+                        // Delete closes the freed slot, Ctrl+X leaves it as a gap: the same pair the
+                        // LINE level uses, so one key means one thing across objects.
+                        if (ripple)
+                            TypeBeatEditorOperations.RippleRemoveWords(EditorBeatmap, active, targets);
+                        else
+                            TypeBeatEditorOperations.RemoveWords(EditorBeatmap, active, targets);
+
                         // Keep the focus where the deletion happened, as the button does.
                         state.SelectUnit(Math.Min(targets[0], active.Line.Units.Count - 1));
                         return true;
