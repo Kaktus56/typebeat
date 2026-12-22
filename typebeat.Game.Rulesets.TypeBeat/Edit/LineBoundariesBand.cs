@@ -221,15 +221,29 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
             double time = TimeAt(ToLocalSpace(e.ScreenSpaceMousePosition).X);
             var hit = EditorLineSnapshot.For(editorBeatmap).Lines
                                   .FirstOrDefault(o => o.Line.StartTime <= time && time <= o.Line.EndTime);
-
             if (hit != null)
             {
+                // Ctrl/Shift build a SECTION here exactly as the line list does, and without
+                // seeking: yanking the playhead mid-selection would fight the user. The state is
+                // the shared one, so a section picked here is the same one Copy, Delete, Normalize
+                // and a tap pass consume.
+                if (e.ControlPressed || e.SuperPressed)
+                {
+                    state.ToggleLine(hit);
+                    return true;
+                }
+
+                if (e.ShiftPressed)
+                {
+                    state.SelectLineRange(TypeBeatEditorOperations.OrderedLines(editorBeatmap), hit);
+                    return true;
+                }
+
                 state.SelectedLine.Value = hit;
                 editorClock.SeekSmoothlyTo(hit.Line.StartTime);
             }
             else
                 editorClock.SeekSmoothlyTo(snap(Math.Max(0, time)));
-
             return true;
         }
 

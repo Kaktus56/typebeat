@@ -1075,6 +1075,10 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
                     normalizeSelection(line);
                     return true;
 
+                case Key.G when line != null && GetContainingInputManager()?.FocusedDrawable is not TextBox:
+                    closeVoidAtCaret();
+                    return true;
+
                 case Key.D when line != null && state.BackingTrackSelected && state.SelectedBackingInOrder(line.Line.BackingVocals.Count).Length > 0:
                     detailPanel.SubdivideSelectedBackingWords(line);
                     return true;
@@ -1124,6 +1128,18 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
             }
 
             if (!TypeBeatEditorOperations.NormalizeLine(EditorBeatmap, line))
+                state.Refuse();
+        }
+
+        /// <summary>
+        /// The G key: close the instrumental void the CARET sits in, pulling every later line
+        /// earlier by its width. The keyboard face of the hover-and-Delete gesture (UI_MODEL):
+        /// nothing is deleted, only the silence between two blocks. The raw caret is used, not the
+        /// snapped grid time, which could step out of a narrow gap.
+        /// </summary>
+        private void closeVoidAtCaret()
+        {
+            if (!TypeBeatEditorOperations.CloseLineVoidAt(EditorBeatmap, editorClock.CurrentTime))
                 state.Refuse();
         }
 
