@@ -18,7 +18,7 @@ namespace typebeat.Game.Rulesets.TypeBeat.Objects
     /// <see cref="TypingLine"/> logic) provide osu scoring granularity. The line object itself is
     /// scoring-inert (<see cref="TypeBeatLineJudgement"/>), resolved when the engine seals the line.
     /// </summary>
-    public class TypeBeatHitObject : HitObject, IHasDuration
+    public class TypeBeatHitObject : HitObject, IHasDuration, ITimelineBlock
     {
         /// <summary>Typing order position of this line in the beatmap (lines seal strictly in this order).</summary>
         public int LineIndex { get; set; }
@@ -82,6 +82,18 @@ namespace typebeat.Game.Rulesets.TypeBeat.Objects
             get => EndTime - StartTime;
             set { } // fixed by the lyric data; required by IHasDuration.
         }
+
+        /// <summary>
+        /// The BLOCK the editor's summary timeline draws: where the line's vocals begin. Paired with
+        /// <see cref="BlockEndTime"/> it spans the SUNG content, not the derived typeable window
+        /// <see cref="EndTime"/> carries (which runs on by the seal grace). The gap between one block's
+        /// end and the next block's start is the instrumental silence a mapper reads, so the summary
+        /// shows blocks and gaps rather than one continuous strip.
+        /// </summary>
+        public double BlockStartTime => Line.StartTime;
+
+        /// <summary>Where the line's vocals end, which is what the summary block ends at (see <see cref="BlockStartTime"/>).</summary>
+        public double BlockEndTime => Line.SingEndTime;
 
         public override Rulesets.Judgements.Judgement CreateJudgement() => new TypeBeatLineJudgement();
 

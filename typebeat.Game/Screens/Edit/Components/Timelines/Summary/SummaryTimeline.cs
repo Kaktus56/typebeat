@@ -78,6 +78,15 @@ namespace typebeat.Game.Screens.Edit.Components.Timelines.Summary
                     RelativeSizeAxes = Axes.Both,
                     Height = 0.4f
                 },
+                // ----------------------------------
+                new TimelineBlocksPart
+                {
+                     Anchor = Anchor.Centre,
+                     Origin = Anchor.Centre,
+                     RelativeSizeAxes = Axes.Both,
+                     Height = 0.3f
+                },
+                // ----------------------------------
                 new PreviewTimePart
                 {
                     Anchor = Anchor.Centre,

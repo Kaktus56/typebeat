@@ -270,11 +270,20 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
         /// VOID and is deliberately left unfilled, so the map reads as blocks with gaps between
         /// them rather than as one continuous strip of windows (UI_MODEL).
         /// </summary>
+        /// <summary>
+        /// One line BLOCK: the sung span [StartTime, SingEndTime], filled and outlined in the
+        /// boundary accent. The space from its right edge to the next line's start mark is the
+        /// VOID and is deliberately left unfilled, so the map reads as blocks with gaps between
+        /// them rather than as one continuous strip of windows (UI_MODEL).
+        ///
+        /// The outline is a full-size accent box UNDER an INSET fill, not the container's own
+        /// BorderThickness: a full-size child paints over that ring and the outline vanishes.
+        /// </summary>
         private partial class LineShade : CompositeDrawable
         {
             private readonly TypeBeatHitObject hitObject;
             private readonly int lineIndex;
-            private readonly Container block;
+            private readonly Box outline;
             private readonly Box body;
 
             [Resolved]
@@ -285,14 +294,22 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
                 this.hitObject = hitObject;
                 this.lineIndex = lineIndex;
                 RelativeSizeAxes = Axes.Y;
-                InternalChild = block = new Container
+                InternalChild = new Container
                 {
                     RelativeSizeAxes = Axes.Both,
                     Masking = true,
                     CornerRadius = 3,
-                    BorderThickness = 1,
-                    BorderColour = TypeBeatStyle.SungAccent,
-                    Child = body = new Box { RelativeSizeAxes = Axes.Both },
+                    Children = new Drawable[]
+                    {
+                        outline = new Box { RelativeSizeAxes = Axes.Both },
+                        new Container
+                        {
+                            RelativeSizeAxes = Axes.Both,
+                            // The ring's width. What the fill leaves uncovered IS the outline.
+                            Padding = new MarginPadding(1.5f),
+                            Child = body = new Box { RelativeSizeAxes = Axes.Both },
+                        },
+                    },
                 };
             }
 
@@ -312,14 +329,16 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
 
                 Alpha = 1;
                 X = parent.PositionOf(line.StartTime);
-                // A block too narrow to see at this zoom still shows a sliver of itself.
-                Width = Math.Max(1, parent.PositionOf(end) - X);
+                // A block too narrow to see at this zoom still shows a sliver of its outline.
+                Width = Math.Max(2, parent.PositionOf(end) - X);
 
                 bool active = state.ActiveLine.Value == hitObject;
                 bool sectioned = state.MultiSelectedLines.Contains(hitObject);
+
+                outline.Colour = TypeBeatStyle.Caret;
+                outline.Alpha = active || sectioned ? 1f : 0.55f;
                 body.Colour = TypeBeatStyle.PanelBackground.Lighten(active ? 0.6f : sectioned ? 0.35f : lineIndex % 2 == 0 ? 0.15f : 0f);
-                body.Alpha = active || sectioned ? 0.9f : 0.7f;
-                block.BorderColour = TypeBeatStyle.SungAccent.Opacity(active || sectioned ? 1f : 0.55f);
+                body.Alpha = active || sectioned ? 0.95f : 0.85f;
             }
         }
 
