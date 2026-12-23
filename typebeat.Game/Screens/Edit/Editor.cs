@@ -1126,6 +1126,14 @@ namespace typebeat.Game.Screens.Edit
                     double lastObjectTime = editorBeatmap.GetLastObjectTime();
                     clock.Seek(clock.CurrentTime == lastObjectTime ? clock.TrackLength : lastObjectTime);
                     return true;
+
+                // The media keys (a mouse hotkey sends these too): the editor's own transport and
+                // block navigation, ahead of the game-level MusicKeyBindingHandler, which drives the
+                // music player and is gated off in here anyway.
+                case GlobalAction.MusicPlay:
+                case GlobalAction.MusicNext:
+                case GlobalAction.MusicPrev:
+                    return handleMediaKey(e.Action);
             }
 
             return false;
