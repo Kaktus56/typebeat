@@ -1,6 +1,7 @@
 ﻿// Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
 // See the LICENCE file in the repository root for full licence text.
 
+
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -14,9 +15,11 @@ using typebeat.Game.Screens.Edit;
 namespace typebeat.Game.Rulesets.TypeBeat.Tests.NonVisual.Edit
 {
     /// <summary>
-    /// Pasting words into a VOID makes a line of their own at the caret: the gap between two blocks
-    /// is empty space, not the tail of the block before it. Inside a block, or with no room, the
-    /// paste is refused and nothing moves.
+    /// Pasting words into a VOID makes a line of their own at the caret: between two blocks, before
+    /// the first, or after the last one's sung end (its derived tail is judging grace, not content).
+    /// The run lands at its own size when the void holds it and is scaled to fill it when it does
+    /// not. Inside a block this operation declines (Outcome OutsideLine) and the caller falls
+    /// through to the ordinary word paste.
     /// </summary>
     [TestFixture]
     public class VoidPasteTest
@@ -28,14 +31,16 @@ namespace typebeat.Game.Rulesets.TypeBeat.Tests.NonVisual.Edit
         public void WordsPastedIntoAVoidBecomeALineOfTheirOwn()
         {
             var map = createBeatmap(); // void (3000, 5000) between the two lines
-            Assert.That(TypeBeatEditorOperations.PasteWordsAsNewLine(map, 3500, payload()), Is.Not.Null);
+            var added = TypeBeatEditorOperations.PasteWordsAsNewLine(map, 3500, payload(), out var result);
+            Assert.That(added, Is.Not.Null);
+            Assert.That(result.Landed, Is.True);
 
             var lines = TypeBeatEditorOperations.OrderedLines(map);
             Assert.That(lines, Has.Count.EqualTo(3));
             Assert.That(lines.Select(o => o.Line.RawText), Is.EqualTo(new[] { "alpha beta", "cop ied", "next" }));
             Assert.That(lines[1].Line.StartTime, Is.EqualTo(3500));
             Assert.That(lines[1].Line.Units.Select(u => (u.StartTime, u.EndTime)),
-                Is.EqualTo(new[] { (3500d, 3900d), (3900d, 4400d) }));
+                Is.EqualTo(new[] { (3500d, 3900d), (3900d, 4400d) }), "the copied size, room to spare");
             Assert.That(lines[1].Line.SingEndTime, Is.EqualTo(4400));
             Assert.That(lines[0].Line.EndTime, Is.EqualTo(3500), "the predecessor's window closes on the new line");
             Assert.That(lines[1].Line.EndTime, Is.EqualTo(5000), "and the new line runs to the next one's start");
@@ -45,11 +50,54 @@ namespace typebeat.Game.Rulesets.TypeBeat.Tests.NonVisual.Edit
         }
 
         [Test]
-        public void APasteInsideABlockIsNotThisOperation()
+        public void WordsPastedAfterTheLastBlocksSungEndBecomeANewLastLine()
+        {
+            var map = createBeatmap(); // last line [5000..8000] sung to 7000; caret at 9000 is past its sung end
+            Assert.That(TypeBeatEditorOperations.PasteWordsAsNewLine(map, 9000, payload(), out var result), Is.Not.Null);
+            Assert.That(result.Landed, Is.True);
+
+            var lines = TypeBeatEditorOperations.OrderedLines(map);
+            Assert.That(lines, Has.Count.EqualTo(3));
+            Assert.That(lines[2].Line.StartTime, Is.EqualTo(9000));
+            Assert.That(lines[2].Line.Units.Select(u => (u.StartTime, u.EndTime)),
+                Is.EqualTo(new[] { (9000d, 9400d), (9400d, 9900d) }));
+            Assert.That(lines[1].Line.EndTime, Is.EqualTo(9000), "the old last line's window closes on the new one");
+            assertReloadStable(map);
+        }
+
+        [Test]
+        public void APastePastTheLastBlockScalesToTheRoomTheTrackLeaves()
+        {
+            var map = createBeatmap();
+            TypeBeatEditorOperations.SetTrackLengthSource(map, () => 9500); // room 500 for a 900-long run
+            Assert.That(TypeBeatEditorOperations.PasteWordsAsNewLine(map, 9000, payload(), out _), Is.Not.Null);
+
+            var units = TypeBeatEditorOperations.OrderedLines(map)[^1].Line.Units;
+            Assert.That(units[0].EndTime - units[0].StartTime, Is.EqualTo(400 * 500.0 / 900).Within(1e-6), "scaled in proportion");
+            Assert.That(units[^1].EndTime, Is.EqualTo(9500).Within(1e-6), "and fills exactly the room there is");
+        }
+
+        [Test]
+        public void APasteBeforeTheFirstBlockKeepsTheCopiedSizeWhenRoomAllows()
+        {
+            var map = createBeatmap();
+            Assert.That(TypeBeatEditorOperations.PasteWordsAsNewLine(map, 0, payload(), out _), Is.Not.Null);
+
+            var lines = TypeBeatEditorOperations.OrderedLines(map);
+            Assert.That(lines[0].Line.Units.Select(u => (u.StartTime, u.EndTime)),
+                Is.EqualTo(new[] { (0d, 400d), (400d, 900d) }), "original size, not stretched to the next block");
+            Assert.That(lines[0].Line.SingEndTime, Is.EqualTo(900));
+            Assert.That(lines[1].Line.StartTime, Is.EqualTo(1000), "the first block never moved");
+            assertReloadStable(map);
+        }
+
+        [Test]
+        public void ACaretInsideABlockIsNotAVoid()
         {
             var map = createBeatmap();
             string before = encode(map);
-            Assert.That(TypeBeatEditorOperations.PasteWordsAsNewLine(map, 2000, payload()), Is.Null);
+            Assert.That(TypeBeatEditorOperations.PasteWordsAsNewLine(map, 2000, payload(), out var result), Is.Null);
+            Assert.That(result.Outcome, Is.EqualTo(WordPasteOutcome.OutsideLine), "the caller falls through to the word paste");
             Assert.That(encode(map), Is.EqualTo(before));
         }
 
@@ -58,7 +106,8 @@ namespace typebeat.Game.Rulesets.TypeBeat.Tests.NonVisual.Edit
         {
             var map = createBeatmap();
             string before = encode(map);
-            Assert.That(TypeBeatEditorOperations.PasteWordsAsNewLine(map, 4995, payload()), Is.Null, "5 ms of gap, two words");
+            Assert.That(TypeBeatEditorOperations.PasteWordsAsNewLine(map, 4995, payload(), out var result), Is.Null, "5 ms of gap, two words");
+            Assert.That(result.Outcome, Is.EqualTo(WordPasteOutcome.InsertNoRoom));
             Assert.That(encode(map), Is.EqualTo(before));
         }
 
@@ -67,7 +116,8 @@ namespace typebeat.Game.Rulesets.TypeBeat.Tests.NonVisual.Edit
         {
             var map = createBeatmap();
             string before = encode(map);
-            Assert.That(TypeBeatEditorOperations.PasteWordsAsNewLine(map, 4980, payload()), Is.Null, "AddLine collides with the next start");
+            Assert.That(TypeBeatEditorOperations.PasteWordsAsNewLine(map, 4980, payload(), out var result), Is.Null, "AddLine collides with the next start");
+            Assert.That(result.Outcome, Is.EqualTo(WordPasteOutcome.InsertNoRoom));
             Assert.That(encode(map), Is.EqualTo(before));
         }
 
@@ -80,6 +130,7 @@ namespace typebeat.Game.Rulesets.TypeBeat.Tests.NonVisual.Edit
             },
         };
 
+        /// <summary>Line 0 [1000..5000] sung to 3000 (void 3000..5000), line 1 [5000..8000] sung to 7000.</summary>
         private static EditorBeatmap createBeatmap()
         {
             var beatmap = new Beatmap();
@@ -116,9 +167,6 @@ namespace typebeat.Game.Rulesets.TypeBeat.Tests.NonVisual.Edit
                 Granularity = TimingGranularity.Word,
             });
         }
-
-        private static TypeBeatHitObject lineAt(EditorBeatmap map, int index)
-            => TypeBeatEditorOperations.OrderedLines(map)[index];
 
         private static string encode(EditorBeatmap map)
         {

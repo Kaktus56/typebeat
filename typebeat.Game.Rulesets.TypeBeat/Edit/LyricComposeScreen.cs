@@ -684,19 +684,19 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
 
         private void insertUnitRunAt(LyricTimingClipboard.UnitTimingsPayload run, TypeBeatHitObject line, double time)
         {
-            // A caret standing in a VOID pastes the words as a line of their own: the gap is empty
-            // space between blocks, not the tail of the block before it. The right-click "paste
-            // words here" on empty strip space routes here too, so both gestures agree.
-            if (TypeBeatEditorOperations.LineVoidAt(EditorBeatmap, time) != null)
+            // A caret in a void (between blocks, before the first, after the last one's sung end)
+            // pastes the run as a line of its own: at its own size when the void holds it, scaled to
+            // fill it when it does not. Anywhere else this is the ordinary word paste.
+            if (TypeBeatEditorOperations.PasteWordsAsNewLine(EditorBeatmap, time, run, out var voidPaste) is TypeBeatHitObject added)
             {
-                if (TypeBeatEditorOperations.PasteWordsAsNewLine(EditorBeatmap, time, run) is TypeBeatHitObject added)
-                {
-                    state.SelectedLine.Value = added;
-                    updateActiveLine();
-                    return;
-                }
+                state.SelectedLine.Value = added;
+                updateActiveLine();
+                return;
+            }
 
-                refuse("No room in the gap for the copied words");
+            if (voidPaste.Outcome != WordPasteOutcome.OutsideLine)
+            {
+                showWordPasteResult(voidPaste);
                 return;
             }
 
@@ -1047,7 +1047,9 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
                 return base.OnKeyDown(e);
 
             // A map under review: only replaying and dropping the selection, neither of which edits it.
-            if (state.ReadOnly.Value && e.Key != Key.R && e.Key != Key.Escape)
+            //if (state.ReadOnly.Value && e.Key != Key.R && e.Key != Key.Escape)
+            //    return base.OnKeyDown(e);
+            if (state.ReadOnly.Value && e.Key != Key.R && e.Key != Key.Escape && e.Key != Key.F)
                 return base.OnKeyDown(e);
 
             if (e.Repeat || e.ControlPressed || e.AltPressed || e.SuperPressed)
@@ -1116,6 +1118,12 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
 
                 case Key.W when line != null && GetContainingInputManager()?.FocusedDrawable is not TextBox:
                     detailPanel.RippleTrim();
+                    return true;
+
+                case Key.F:
+                    // Bring the strip's camera back to the caret after a manual pan left it elsewhere.
+                    // View-only, so a reviewer may use it too.
+                    state.RequestViewSnap(editorClock.CurrentTime);
                     return true;
 
                 case Key.Escape when state.SelectedLine.Value != null || state.MultiSelectedLines.Count > 0:
