@@ -186,7 +186,7 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
                 Item("Freestyle", editable && actions.Freestyle, onThisLine(panel.ConvertSelectedWordsToFreestyle)),
                 Item("Quantize", editable && !backing && words > 0, onThisLine(panel.QuantizeSelectedWords), Shortcut(InputKey.Q)),
                 Separator(),
-                Item("Split line here", editable && TypeBeatEditorOperations.CanSplitLine(hitObject, state.SelectedUnitIndex.Value),
+                Item("Split line here", editable && panel.CanSplitSelection(),
                     onThisLine(panel.SplitAtSelectedWord), Shortcut(InputKey.S)),
                 Item("Merge next line", editable && TypeBeatEditorOperations.CanMergeWithNext(editorBeatmap, hitObject), onThisLine(panel.MergeNext), Shortcut(InputKey.M)),
                 Separator(),

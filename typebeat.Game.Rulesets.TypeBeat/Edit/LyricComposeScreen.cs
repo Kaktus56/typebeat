@@ -684,19 +684,32 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
 
         private void insertUnitRunAt(LyricTimingClipboard.UnitTimingsPayload run, TypeBeatHitObject line, double time)
         {
-            var (result, pastedOnto) = TypeBeatEditorOperations.PasteWordsAnywhere(EditorBeatmap, line, time, run);
+            // A caret standing in a VOID pastes the words as a line of their own: the gap is empty
+            // space between blocks, not the tail of the block before it. The right-click "paste
+            // words here" on empty strip space routes here too, so both gestures agree.
+            if (TypeBeatEditorOperations.LineVoidAt(EditorBeatmap, time) != null)
+            {
+                if (TypeBeatEditorOperations.PasteWordsAsNewLine(EditorBeatmap, time, run) is TypeBeatHitObject added)
+                {
+                    state.SelectedLine.Value = added;
+                    updateActiveLine();
+                    return;
+                }
 
+                refuse("No room in the gap for the copied words");
+                return;
+            }
+
+            var (result, pastedOnto) = TypeBeatEditorOperations.PasteWordsAnywhere(EditorBeatmap, line, time, run);
             // Another line than the active one took the words: it is the one to show, and only once it is active do its
             // words take the selection.
             if (result.Landed && pastedOnto != state.ActiveLine.Value)
             {
                 state.SelectedLine.Value = pastedOnto;
                 updateActiveLine();
-
                 if (state.ActiveLine.Value != pastedOnto)
                     return;
             }
-
             showWordPasteResult(result);
         }
 
@@ -1116,9 +1129,9 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
         }
 
         /// <summary>
-        /// The N key: fit the active line to its words, or the whole multi-selected section as one
-        /// undo. Guarded by the same early-outs as every editing hotkey here: never mid tap-pass,
-        /// never on a map under review.
+        /// The N key, over whatever is selected: a multi-line section fits every line to its words,
+        /// a word selection repairs those words' spans against their line's pace, and with neither
+        /// the active line is fitted. The same precedence Delete uses.
         /// </summary>
         private void normalizeSelection(TypeBeatHitObject line)
         {
@@ -1132,8 +1145,49 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
                 return;
             }
 
+            int[] words = state.SelectedUnitsInOrder(line.Line.Units.Count);
+
+            if (words.Length > 0)
+            {
+                if (TypeBeatEditorOperations.NormalizeWords(EditorBeatmap, line, words) == 0)
+                    state.Refuse();
+
+                return;
+            }
+
             if (!TypeBeatEditorOperations.NormalizeLine(EditorBeatmap, line))
                 state.Refuse();
+        }
+
+        /// <summary>
+        /// The S key: cuts a CONTIGUOUS run of selected words out as a line of its own, and falls
+        /// back to the plain split before the primary word for a single word or a scattered
+        /// selection. The extracted block is what the mapper just made, so it becomes the active
+        /// line — it starts exactly where the run's first word did.
+        /// </summary>
+        private void splitSelection(TypeBeatHitObject line)
+        {
+            int[] selected = state.SelectedUnitsInOrder(line.Line.Units.Count);
+
+            if (selected.Length >= 2 && selected[^1] - selected[0] == selected.Length - 1)
+            {
+                double extractedStart = line.Line.Units[selected[0]].StartTime;
+
+                if (TypeBeatEditorOperations.SplitLineRange(EditorBeatmap, line, selected[0], selected[^1]) > 0)
+                {
+                    var extracted = TypeBeatEditorOperations.OrderedLines(EditorBeatmap)
+                                       .FirstOrDefault(o => o.Line.StartTime == extractedStart);
+                    if (extracted != null)
+                        state.SelectLine(extracted);
+                    return;
+                }
+
+                state.Refuse();
+                return;
+            }
+
+            if (state.SelectedUnitIndex.Value > 0)
+                TypeBeatEditorOperations.SplitLine(EditorBeatmap, line, state.SelectedUnitIndex.Value);
         }
 
         /// <summary>
@@ -1192,18 +1246,33 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
                 && state.SelectedBackingInOrder(active.Line.BackingVocals.Count).Length > 0)
                 return () => detailPanel.RemoveSelectedBackingVocals(active);
 
-            if (state.MultiSelectedLines.Count < 2 && active != null)
+
+            // ----
+            if (state.MultiSelectedLines.Count < 2 && active != null && !state.BackingTrackSelected)
             {
                 int words = TypeBeatEditorOperations.WordCount(active.Line);
                 int[] targets = state.SelectedUnitsInOrder(words);
 
+                // ----
                 if (targets.Length > 0)
                 {
-                    // A selection covering the WHOLE line is refused exactly as the greyed-out
-                    // "remove word" button refuses it (the format has no wordless line). It does not
-                    // escalate to deleting the line: that is a bigger edit than the one asked for.
+                    // A selection covering the WHOLE line (or the line's last surviving word) deletes
+                    // the LINE, by the same key's own rule: Delete ripples its slot closed, Ctrl+X
+                    // lifts it and leaves the void. The format has no wordless line, so this is the
+                    // only honest outcome — and Ctrl+X has already copied the WORDS, which paste
+                    // back as words into a line, or as a line of their own in a void.
                     if (targets.Length >= words)
-                        return null;
+                    {
+                        return () =>
+                        {
+                            if (ripple)
+                                rippleDeleteLines(new[] { active });
+                            else
+                                deleteLines(new[] { active });
+
+                            return true;
+                        };
+                    }
 
                     return () =>
                     {

@@ -162,7 +162,7 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
                                 // Named for what they make; WHERE is in the tooltip (the playhead, the
                                 // selected word), since the "@" labels read as jargon (backlog 336).
                                 actionButton("add line", () => AddLineAt(gridTime), line_button_width, "Adds a new line at the playhead"),
-                                actionButton("split line (S)", SplitAtSelectedWord, line_button_width, "Splits the line in two at the selected word"),
+                                actionButton("split line (S)", SplitAtSelectedWord, line_button_width, "Splits the line at the selected word; a contiguous run of words is cut out as a line of its own"),
                                 actionButton("merge next (M)", MergeNext, line_button_width),
                                 actionButton("Quantize (Q)", QuantizeSelectedWords, line_button_width, "Snap selected words to the current timing grid"),
                                 actionButton("delete line", deleteLine, line_button_width, "Removes the line and closes its slot (Delete). Ctrl+X lifts it instead, leaving the gap"),
@@ -226,6 +226,7 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
                                 // both grey out (and go inert) when nothing is selected (backlog 390),
                                 // since their action is a no-op on an empty selection.
                                 unsubdivideButton = actionButton("unsubdivide", UnsubdivideSelectedWords, inertWhenDisabled: true),
+                                actionButton("normalize", NormalizeSelectedWords, line_button_width, "Repairs a word span far out of line with its line's pace: a long block on a short word shrinks, a squeezed word grows into the room it has"),
                                 // The authored rest (see InsertWordPause): a tap-edge, not a text
                                 // edit, so it lives beside the subdivision buttons that it is clamped
                                 // and dragged like. Also gated on a word being selected (backlog 390).
@@ -509,11 +510,37 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
                 state.SelectedLine.Value = added;
         }
 
-        /// <summary>"split line (S)": splits the active line before the selected word.</summary>
+        /// <summary>"split line (S)": cuts a contiguous word run out as its own line, else splits before the selected word.</summary>
         internal void SplitAtSelectedWord()
         {
-            if (state.ActiveLine.Value is TypeBeatHitObject line && state.SelectedUnitIndex.Value > 0)
+            if (state.ActiveLine.Value is not TypeBeatHitObject line)
+                return;
+
+            int[] selected = state.SelectedUnitsInOrder(line.Line.Units.Count);
+
+            if (selected.Length >= 2 && selected[^1] - selected[0] == selected.Length - 1)
+            {
+                if (TypeBeatEditorOperations.SplitLineRange(editorBeatmap, line, selected[0], selected[^1]) == 0)
+                    state.Refuse();
+                return;
+            }
+
+            if (state.SelectedUnitIndex.Value > 0)
                 TypeBeatEditorOperations.SplitLine(editorBeatmap, line, state.SelectedUnitIndex.Value);
+        }
+
+        /// <summary>Whether "split line (S)" would do anything to the current selection (the menu greys on this).</summary>
+        internal bool CanSplitSelection()
+        {
+            if (state.ActiveLine.Value is not TypeBeatHitObject line)
+                return false;
+
+            int[] selected = selectedWords(line);
+
+            if (selected.Length >= 2 && selected[^1] - selected[0] == selected.Length - 1)
+                return TypeBeatEditorOperations.CanSplitLineRange(line, selected[0], selected[^1]);
+
+            return TypeBeatEditorOperations.CanSplitLine(line, state.SelectedUnitIndex.Value);
         }
 
         /// <summary>
@@ -744,6 +771,18 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
 
             editorBeatmap.EndChange();
             if (refused)
+                state.Refuse();
+        }
+
+        /// <summary>"normalize" on the word row: repairs the selected words' spans (the N key's word face).</summary>
+        internal void NormalizeSelectedWords()
+        {
+            if (state.ActiveLine.Value is not TypeBeatHitObject line)
+                return;
+
+            int[] targets = selectedWords(line);
+
+            if (targets.Length == 0 || TypeBeatEditorOperations.NormalizeWords(editorBeatmap, line, targets) == 0)
                 state.Refuse();
         }
 
