@@ -1298,8 +1298,13 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
                 }
             }
 
+            //if (state.SelectedLine.Value == null && state.MultiSelectedLines.Count == 0)
+            //    return null;
+
+            // Nothing explicitly selected: the caret is the pointer (see caretDeletion). Cut is a
+            // no-op here — a void carries no content to copy.
             if (state.SelectedLine.Value == null && state.MultiSelectedLines.Count == 0)
-                return null;
+                return ripple ? caretDeletion() : null;
 
             var lines = state.SelectedLinesInOrder(TypeBeatEditorOperations.OrderedLines(EditorBeatmap));
 
@@ -1326,6 +1331,21 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
             TypeBeatEditorOperations.DeleteLines(EditorBeatmap, lines);
             state.SelectedLine.Value = null;
             state.ClearMultiLineSelection();
+        }
+
+        /// <summary>
+        /// Delete with nothing explicitly selected: the caret is the pointer. A caret standing in
+        /// a VOID closes that void — the same edit the G key makes, now reachable by the one key
+        /// that means "remove what I am pointing at". A gap is a thing a mapper can point at; the
+        /// merely ACTIVE line is not, and is never deleted from here (it is just the line the
+        /// playhead happens to be passing through).
+        /// </summary>
+        private Func<bool>? caretDeletion()
+        {
+            if (TypeBeatEditorOperations.LineVoidAt(EditorBeatmap, editorClock.CurrentTime) == null)
+                return null;
+
+            return () => TypeBeatEditorOperations.CloseLineVoidAt(EditorBeatmap, editorClock.CurrentTime);
         }
 
         /// <summary>The Delete key's face of the same gesture: the freed slots close behind the lines.</summary>

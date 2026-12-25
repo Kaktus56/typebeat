@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Markdig.Syntax;
 using osu.Framework.Allocation;
 using osu.Framework.Bindables;
 using osu.Framework.Extensions.Color4Extensions;
@@ -16,6 +17,7 @@ using osu.Framework.Graphics.Sprites;
 using osu.Framework.Input.Bindings;
 using osu.Framework.Input.Events;
 using osu.Framework.Localisation;
+using osuTK;
 using typebeat.Game.Beatmaps;
 using typebeat.Game.Graphics.Cursor;
 using typebeat.Game.Graphics.Fonts;
@@ -28,7 +30,6 @@ using typebeat.Game.Rulesets.TypeBeat.Objects;
 using typebeat.Game.Rulesets.TypeBeat.UI;
 using typebeat.Game.Screens.Edit;
 using typebeat.Game.Screens.Edit.Timing;
-using osuTK;
 
 namespace typebeat.Game.Rulesets.TypeBeat.Edit
 {
@@ -94,6 +95,7 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
 
         private readonly Container bandLayer;
         private readonly Container blockLayer;
+        private readonly Container blockOutlineLayer;
         private readonly Container handleLayer;
         private readonly Container boundaryLayer;
         private readonly TapGhostLayer ghostLayer;
@@ -136,6 +138,7 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
         // rather than filtered with OfType (an iterator per layer per frame).
         private readonly List<LineBand> bands = new List<LineBand>();
         private readonly List<WordBlock> blocks = new List<WordBlock>();
+        private readonly List<LineBlock> blockOutlines = new List<LineBlock>();
         private readonly List<WordJoinTarget> joins = new List<WordJoinTarget>();
         private readonly List<BoundaryHandle> boundaryHandles = new List<BoundaryHandle>();
         private readonly List<SyllableHandle> syllableHandles = new List<SyllableHandle>();
@@ -171,6 +174,9 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
                         // the other shaded (backlog 446), so an EMPTY track still shows it is the one.
                         backingTrackShade = trackShade(backing: true),
                         mainTrackShade = trackShade(backing: false),
+                        // Under the word blocks, over the track shades: the line BLOCK container
+                        // (M4). Drawn before mainBlockTrack so words sit inside it visually.
+                        mainTrack(blockOutlineLayer = new Container { RelativeSizeAxes = Axes.Both }),
                         // The word blocks and their handles live in the MAIN track (the bottom of the
                         // strip, backlog 445), so they shrink with it and leave the top to the backing
                         // vocal lane; the bands, the grid, the line boundaries and the playhead span both.
@@ -415,6 +421,9 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
             for (int i = 0; i < bands.Count; i++)
                 bands[i].UpdateLayout(this);
 
+            for (int i = 0; i < blockOutlines.Count; i++)
+                blockOutlines[i].UpdateLayout(this);
+
             for (int i = 0; i < blocks.Count; i++)
                 blocks[i].UpdateLayout(this);
 
@@ -492,11 +501,13 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
             displayed.Clear();
             bandLayer.Clear();
             blockLayer.Clear();
+            blockOutlineLayer.Clear();
             handleLayer.Clear();
             boundaryLayer.Clear();
             clearBackingVocals();
             bands.Clear();
             blocks.Clear();
+            blockOutlines.Clear();
             joins.Clear();
             boundaryHandles.Clear();
             syllableHandles.Clear();
@@ -585,6 +596,8 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
                 var visuals = new LineVisuals();
                 mountedLines[i] = visuals;
                 visuals.Add(bandLayer, bands, new LineBand(this, hitObject, i));
+                visuals.Add(blockOutlineLayer, blockOutlines, new LineBlock(this, hitObject));
+                // visuals.Add(blockOutlineLayer, blockOutlines, new LineBlock(hitObject));
 
                 for (int j = 0; j < hitObject.Line.Units.Count; j++)
                 {
@@ -792,9 +805,12 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
         protected override bool OnClick(ClickEvent e)
         {
             // A plain click that reaches the root landed on empty strip space (word blocks/handles
-            // consume their own clicks; a click-drag fires OnDrag, never OnClick).
+            // consume their own clicks; a click-drag fires OnDrag, never OnClick). Empty space is void:
+            // seek there and drop any selection, so Delete afterwards means "the void under the caret".
             SeekToScreenSpace(e.ScreenSpaceMousePosition);
             selectTrackAt(e.ScreenSpaceMousePosition);
+            state.SelectedLine.Value = null;
+            state.ClearMultiLineSelection();
             return true;
         }
 
@@ -889,14 +905,134 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
 
             protected override bool OnClick(ClickEvent e)
             {
-                // Grey band area = empty space: bring the playhead here (word blocks above consume
-                // their own clicks), and select the line so the detail panel edits it, on the track
-                // the click landed in (backlog 445).
+                // The tail of a band past its line's SUNG end is VOID, not the line: clicking it seeks
+                // and drops the selection (UI_MODEL), exactly as empty strip space does. Inside the
+                // block's span the block above takes the click, so this only sees the backing lane
+                // column and the void tail.
+                if (strip.TimeAt(strip.ToLocalSpace(e.ScreenSpaceMousePosition).X) > hitObject.Line.SingEndTime)
+                {
+                    strip.SeekToScreenSpace(e.ScreenSpaceMousePosition);
+                    state.SelectedLine.Value = null;
+                    state.ClearMultiLineSelection();
+                    return true;
+                }
+
                 strip.SeekToScreenSpace(e.ScreenSpaceMousePosition);
                 state.SelectedLine.Value = hitObject;
                 strip.selectTrackAt(e.ScreenSpaceMousePosition);
                 return true;
             }
+        }
+
+        /// <summary>
+        /// The line BLOCK container (UI_MODEL): a rounded, yellow-outlined box spanning the line's
+        /// SUNG span [StartTime, SingEndTime], holding its word blocks, with the void up to the next
+        /// block left unfilled so gaps read as gaps.
+        ///
+        /// <para>The block BODY is the line's own SELECTION surface: words and handles sit above it and
+        /// keep their gestures, so what is left is the line itself. A plain click selects it (and seeks,
+        /// as the band's grey area used to); Ctrl/Cmd toggles it in a section and Shift ranges from the
+        /// anchor, neither seeking. Yellow FILL stays the section's colour only — a single selection
+        /// keeps the grey fill with a bright outline, so a selected word's yellow never sinks into a
+        /// yellow background.</para>
+        ///
+        /// <para>The outline is a real child Box under an INSET fill, not the container's
+        /// BorderThickness: those fields compile on a CompositeDrawable but only a Container's draw
+        /// node ever paints them.</para>
+        /// </summary>
+        private partial class LineBlock : CompositeDrawable
+        {
+            private readonly LyricTimeline strip;
+            private readonly TypeBeatHitObject hitObject;
+            private readonly Box outline;
+            private readonly Box body;
+
+            [Resolved]
+            private LyricEditState state { get; set; } = null!;
+
+            [Resolved]
+            private EditorBeatmap editorBeatmap { get; set; } = null!;
+
+            public LineBlock(LyricTimeline strip, TypeBeatHitObject hitObject)
+            {
+                this.strip = strip;
+                this.hitObject = hitObject;
+
+                Anchor = Anchor.CentreLeft;
+                Origin = Anchor.CentreLeft;
+                RelativeSizeAxes = Axes.Y;
+                // Wraps the word blocks (0.55 of the main track) with a hair of margin, and stays
+                // clear of the backing lane: the main track is 80% of the strip centred (10..90%),
+                // the lane is its top 26%, and this band lands at 26.8..73.2% — below it.
+                Height = 0.78f;
+                Masking = true;
+                CornerRadius = 5;
+
+                InternalChildren = new Drawable[]
+                {
+                outline = new Box { RelativeSizeAxes = Axes.Both },
+                new Container
+                {
+                    RelativeSizeAxes = Axes.Both,
+                    // The ring's width: what the fill leaves uncovered IS the outline.
+                    Padding = new MarginPadding(1.5f),
+                    Child = body = new Box { RelativeSizeAxes = Axes.Both },
+                },
+                };
+            }
+
+            public void UpdateLayout(LyricTimeline parent)
+            {
+                if (state.HiddenByTapScope(hitObject))
+                {
+                    Alpha = 0;
+                    return;
+                }
+
+                var line = hitObject.Line;
+                double end = Math.Max(line.StartTime, line.SingEndTime);
+                float x = parent.PositionOf(line.StartTime);
+                X = x;
+                Width = Math.Max(2, parent.PositionOf(end) - x);
+
+                bool active = state.ActiveLine.Value == hitObject;
+                bool selected = state.SelectedLine.Value == hitObject;
+                bool sectioned = state.MultiSelectedLines.Contains(hitObject);
+
+                outline.Colour = TypeBeatStyle.Caret;
+                outline.Alpha = sectioned ? 1f : active || selected ? 0.8f : 0.45f;
+                body.Colour = sectioned
+                    ? TypeBeatStyle.Caret
+                    : TypeBeatStyle.PanelBackground.Lighten(active || selected ? 0.25f : hitObject.LineIndex % 2 == 0 ? 0.12f : 0.02f);
+                body.Alpha = 0.94f;
+            }
+
+            protected override bool OnClick(ClickEvent e)
+            {
+                if (e.ControlPressed || e.SuperPressed)
+                {
+                    state.ToggleLine(hitObject);
+                    return true;
+                }
+
+                if (e.ShiftPressed)
+                {
+                    state.SelectLineRange(EditorLineSnapshot.For(editorBeatmap).Lines, hitObject);
+                    return true;
+                }
+
+                state.SelectLine(hitObject);
+                strip.SeekToScreenSpace(e.ScreenSpaceMousePosition);
+                strip.selectTrackAt(e.ScreenSpaceMousePosition);
+                return true;
+            }
+
+            // The block is the MAIN track's own surface: a press over the backing lane belongs to
+            // what is drawn there (a backing word, or the band underneath, which picks the track).
+            // Opting out of the hit test rather than declining the press keeps hover, click and drag
+            // all on the same target, exactly as BoundaryHandle does for the resize handles.
+            public override bool ReceivePositionalInputAt(Vector2 screenSpacePos)
+                => base.ReceivePositionalInputAt(screenSpacePos) && strip.trackAt(screenSpacePos) != LyricTrack.Backing;
         }
 
         /// <summary>Modifier-click surface for a word gap, including touching word edges.</summary>
