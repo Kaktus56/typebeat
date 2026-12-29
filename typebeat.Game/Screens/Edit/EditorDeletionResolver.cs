@@ -1,6 +1,8 @@
 ﻿// Copyright (c) ppy Pty Ltd <contact@ppy.sh>. Licensed under the MIT Licence.
 // See the LICENCE file in the repository root for full licence text.
 
+using System.Collections.Generic;
+
 namespace typebeat.Game.Screens.Edit
 {
     /// <summary>What a Delete/Cut press is aimed at.</summary>
@@ -57,6 +59,26 @@ namespace typebeat.Game.Screens.Edit
                 return new EditorDeletionTarget(EditorDeletionKind.Words, caretWordIndex);
 
             return new EditorDeletionTarget(EditorDeletionKind.None);
+        }
+
+        /// <summary>
+        /// The index of the span the caret is INSIDE, half-open [start, end): a caret exactly on a
+        /// span's start is in it (that span is beginning), one exactly on its end is not (the next
+        /// span, or the gap after it, is). -1 when the caret is in no span at all.
+        ///
+        /// <para>The caret-as-pointer half of the table above: with nothing selected, what a press
+        /// means is what the caret is pointing at. Spans are (start, end) pairs in sheet order —
+        /// a lyric line's words, for the caller that asks about words.</para>
+        /// </summary>
+        public static int SpanIndexAt(IReadOnlyList<(double Start, double End)> spans, double time)
+        {
+            for (int i = 0; i < spans.Count; i++)
+            {
+                if (spans[i].Start <= time && time < spans[i].End)
+                    return i;
+            }
+
+            return -1;
         }
     }
 }

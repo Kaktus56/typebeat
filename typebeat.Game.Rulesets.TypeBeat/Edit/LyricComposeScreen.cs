@@ -682,11 +682,14 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
                 insertUnitRunAt(run, line, editorClock.CurrentTime);
         }
 
+        /// <summary>
+        /// The caret-based word paste: a caret standing in a VOID puts the run down as a line of its
+        /// own (between blocks, before the first, after the last one's sung end), at its own size when
+        /// the void holds it and scaled to fill it when it does not. Inside a block the run goes into
+        /// the line the caret is in.
+        /// </summary>
         private void insertUnitRunAt(LyricTimingClipboard.UnitTimingsPayload run, TypeBeatHitObject line, double time)
         {
-            // A caret in a void (between blocks, before the first, after the last one's sung end)
-            // pastes the run as a line of its own: at its own size when the void holds it, scaled to
-            // fill it when it does not. Anywhere else this is the ordinary word paste.
             if (TypeBeatEditorOperations.PasteWordsAsNewLine(EditorBeatmap, time, run, out var voidPaste) is TypeBeatHitObject added)
             {
                 state.SelectedLine.Value = added;
@@ -700,6 +703,18 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
                 return;
             }
 
+            insertWordsIntoLine(run, line, time);
+        }
+
+        /// <summary>
+        /// The word paste with the line NAMED — the strip menu's "Paste words here" on a line's band.
+        /// An explicit target outranks the caret's void inference, exactly as an explicit selection
+        /// outranks the caret in <see cref="EditorDeletionResolver"/>: the mapper pointed at THIS line,
+        /// so the run goes into it (or joins the last line past its end, as the operation decides),
+        /// never off into a new line the gesture did not ask for.
+        /// </summary>
+        private void insertWordsIntoLine(LyricTimingClipboard.UnitTimingsPayload run, TypeBeatHitObject line, double time)
+        {
             var (result, pastedOnto) = TypeBeatEditorOperations.PasteWordsAnywhere(EditorBeatmap, line, time, run);
             // Another line than the active one took the words: it is the one to show, and only once it is active do its
             // words take the selection.
@@ -1235,10 +1250,16 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
         }
 
         /// <summary>
-        /// The deletion <see cref="deleteSelection"/> would make right now, or null when it would delete nothing. Kept
-        /// apart from running it so the right-click menu's Delete is greyed exactly when the key would do nothing.
-        /// <paramref name="ripple"/> picks the LINE-level face: true closes the freed slots (Delete),
-        /// false leaves them as voids (Ctrl+X). Word and backing removals are the same either way.
+        /// The deletion <see cref="deleteSelection"/> would make right now, or null when it would delete nothing.
+        /// Kept apart from running it so the right-click menu's Delete is greyed exactly when the key would do nothing.
+        ///
+        /// <para>WHAT IT MEANS is <see cref="EditorDeletionResolver"/>'s one table, not the order these branches
+        /// happen to be written in: an explicit section or word selection outranks the caret, a caret standing in a
+        /// VOID outranks a single selected line (playback keeps a line selected while the caret runs into the
+        /// silence, and a press meant for the silence used to eat the line), and with nothing selected the caret
+        /// is the pointer — the word it is inside. <paramref name="ripple"/> picks the face: true closes the freed
+        /// space (Delete), false leaves it as a void (Ctrl+X). Cut out of a void is a no-op: silence carries nothing
+        /// to copy.</para>
         /// </summary>
         private Func<bool>? selectedDeletion(bool ripple = true)
         {
@@ -1249,75 +1270,98 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
 
             var active = state.ActiveLine.Value;
 
-            // Selected BACKING words (backlog 445) go the way "remove word" takes them on that track.
+            // The BACKING track is its own object with its own removal, ahead of the table: the
+            // resolver models the typed sheet (lines, words, voids), not the second track.
             if (state.MultiSelectedLines.Count < 2 && active != null && state.BackingTrackSelected
                 && state.SelectedBackingInOrder(active.Line.BackingVocals.Count).Length > 0)
                 return () => detailPanel.RemoveSelectedBackingVocals(active);
 
+            double now = editorClock.CurrentTime;
+            bool typed = active != null && !state.BackingTrackSelected;
 
-            // ----
-            if (state.MultiSelectedLines.Count < 2 && active != null && !state.BackingTrackSelected)
+            int[] words = typed
+                ? state.SelectedUnitsInOrder(TypeBeatEditorOperations.WordCount(active!.Line))
+                : Array.Empty<int>();
+
+            int caretWord = typed
+                ? EditorDeletionResolver.SpanIndexAt(active!.Line.Units.Select(u => (u.StartTime, u.EndTime)).ToList(), now)
+                : -1;
+
+            var target = EditorDeletionResolver.Resolve(
+                interactionLocked: false,
+                selectedLines: state.MultiSelectedLines.Count,
+                lineSelected: state.SelectedLine.Value != null,
+                selectedWords: words.Length,
+                caretInVoid: TypeBeatEditorOperations.LineVoidAt(EditorBeatmap, now) != null,
+                caretWordIndex: caretWord);
+
+            switch (target.Kind)
             {
-                int words = TypeBeatEditorOperations.WordCount(active.Line);
-                int[] targets = state.SelectedUnitsInOrder(words);
+                case EditorDeletionKind.Void:
+                    return ripple
+                        ? () => TypeBeatEditorOperations.CloseLineVoidAt(EditorBeatmap, editorClock.CurrentTime)
+                        : null;
 
-                // ----
-                if (targets.Length > 0)
-                {
-                    // A selection covering the WHOLE line (or the line's last surviving word) deletes
-                    // the LINE, by the same key's own rule: Delete ripples its slot closed, Ctrl+X
-                    // lifts it and leaves the void. The format has no wordless line, so this is the
-                    // only honest outcome — and Ctrl+X has already copied the WORDS, which paste
-                    // back as words into a line, or as a line of their own in a void.
-                    if (targets.Length >= words)
-                    {
-                        return () =>
-                        {
-                            if (ripple)
-                                rippleDeleteLines(new[] { active });
-                            else
-                                deleteLines(new[] { active });
+                case EditorDeletionKind.Words:
+                    if (active == null)
+                        return null;
 
-                            return true;
-                        };
-                    }
+                    // The selection when there is one, else the word the caret is inside.
+                    return wordDeletion(active, words.Length > 0 ? words : new[] { target.WordIndex }, ripple);
+
+                case EditorDeletionKind.Lines:
+                    var lines = state.SelectedLinesInOrder(TypeBeatEditorOperations.OrderedLines(EditorBeatmap));
+
+                    if (lines.Count == 0)
+                        return null;
 
                     return () =>
                     {
-                        // Delete closes the freed slot, Ctrl+X leaves it as a gap: the same pair the
-                        // LINE level uses, so one key means one thing across objects.
                         if (ripple)
-                            TypeBeatEditorOperations.RippleRemoveWords(EditorBeatmap, active, targets);
+                            rippleDeleteLines(lines);
                         else
-                            TypeBeatEditorOperations.RemoveWords(EditorBeatmap, active, targets);
+                            deleteLines(lines);
 
-                        // Keep the focus where the deletion happened, as the button does.
-                        state.SelectUnit(Math.Min(targets[0], active.Line.Units.Count - 1));
                         return true;
                     };
-                }
+
+                default:
+                    return null;
             }
+        }
 
-            //if (state.SelectedLine.Value == null && state.MultiSelectedLines.Count == 0)
-            //    return null;
 
-            // Nothing explicitly selected: the caret is the pointer (see caretDeletion). Cut is a
-            // no-op here — a void carries no content to copy.
-            if (state.SelectedLine.Value == null && state.MultiSelectedLines.Count == 0)
-                return ripple ? caretDeletion() : null;
+        /// <summary>
+        /// The word face of a deletion, shared by the selection and the caret: remove those words,
+        /// or — when they are ALL the line has — the line itself, since the format has no wordless
+        /// line. Either way by the same key's rule (ripple closes the space, lift leaves it), and
+        /// the focus lands where the deletion happened so Delete can walk a line word by word.
+        /// </summary>
+        private Func<bool> wordDeletion(TypeBeatHitObject line, int[] targets, bool ripple)
+        {
+            int words = TypeBeatEditorOperations.WordCount(line.Line);
 
-            var lines = state.SelectedLinesInOrder(TypeBeatEditorOperations.OrderedLines(EditorBeatmap));
+            if (targets.Length >= words)
+            {
+                return () =>
+                {
+                    if (ripple)
+                        rippleDeleteLines(new[] { line });
+                    else
+                        deleteLines(new[] { line });
 
-            if (lines.Count == 0)
-                return null;
+                    return true;
+                };
+            }
 
             return () =>
             {
                 if (ripple)
-                    rippleDeleteLines(lines);
+                    TypeBeatEditorOperations.RippleRemoveWords(EditorBeatmap, line, targets);
                 else
-                    deleteLines(lines);
+                    TypeBeatEditorOperations.RemoveWords(EditorBeatmap, line, targets);
 
+                state.SelectUnit(Math.Min(targets[0], line.Line.Units.Count - 1));
                 return true;
             };
         }
@@ -1340,6 +1384,7 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
         /// merely ACTIVE line is not, and is never deleted from here (it is just the line the
         /// playhead happens to be passing through).
         /// </summary>
+        /*
         private Func<bool>? caretDeletion()
         {
             if (TypeBeatEditorOperations.LineVoidAt(EditorBeatmap, editorClock.CurrentTime) == null)
@@ -1347,6 +1392,7 @@ namespace typebeat.Game.Rulesets.TypeBeat.Edit
 
             return () => TypeBeatEditorOperations.CloseLineVoidAt(EditorBeatmap, editorClock.CurrentTime);
         }
+        */
 
         /// <summary>The Delete key's face of the same gesture: the freed slots close behind the lines.</summary>
         private void rippleDeleteLines(IReadOnlyList<TypeBeatHitObject> lines)
